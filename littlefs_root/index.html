@@ -221,6 +221,54 @@
               <input type="time" class="time-input" id="sleep-end" value="07:00">
             </div>
           </div>
+          <!-- 人体运动传感器（定时熄灯子层级）-->
+          <div class="sub-section-divider"></div>
+          <div class="settings-row">
+            <div class="row-text">
+              <div class="row-label">运动传感器</div>
+              <div class="row-sublabel">熄灯时检测到运动自动亮灯(连接WI-FI有效)</div>
+            </div>
+            <label class="toggle">
+              <input type="checkbox" id="motion-sensor-enabled">
+              <span class="slider"></span>
+            </label>
+          </div>
+          <div id="motion-sensor-settings" class="expand-area hidden">
+            <div class="field-row" style="padding: 12px 16px;">
+              <div class="field-group">
+                <label class="field-label">保持时间</label>
+                <div class="time-keep-row">
+                  <div class="number-input-wrap">
+                    <input type="number" class="number-input" id="motion-keep-h" min="0" max="23" value="0">
+                    <span class="unit">时</span>
+                  </div>
+                  <div class="number-input-wrap">
+                    <input type="number" class="number-input" id="motion-keep-m" min="0" max="59" value="5">
+                    <span class="unit">分</span>
+                  </div>
+                  <div class="number-input-wrap">
+                    <input type="number" class="number-input" id="motion-keep-s" min="1" max="59" value="0">
+                    <span class="unit">秒</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="field-row" style="padding: 12px 16px 0;">
+              <div class="field-group" style="width: 100%;">
+                <div class="slider-label-row">
+                  <label class="field-label">灵敏度</label>
+                  <span class="slider-value" id="motion-sensitivity-value">0.50</span>
+                </div>
+                <input type="range" class="range-slider" id="motion-sensitivity"
+                       min="10" max="100" step="5" value="50">
+                <div class="slider-hint-row">
+                  <span>迟钝</span>
+                  <span>灵敏</span>
+                </div>
+              </div>
+            </div>
+            <div class="sub-hint" style="padding-bottom: 12px; margin-top: 12px;">检测到运动后保持亮灯的时长，无新运动则自动熄灭</div>
+          </div>
         </div>
       </div>
 

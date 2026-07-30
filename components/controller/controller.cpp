@@ -3,12 +3,12 @@
 //
 
 #include "controller.h"
-#include "nvs_module.h"
-#include "project_config.h"
 #include "esp_log.h"
 #include "esp_system.h"
-#include "nvs_flash.h"
 #include "nvs.h"
+#include "nvs_flash.h"
+#include "nvs_module.h"
+#include "project_config.h"
 #include <ctime>
 
 static const char *TAG = "Controller";
@@ -42,12 +42,9 @@ void Controller::init() {
 
     // 4. 注册 TimeManager 回调（先注册，再 init，确保回调不丢）
     auto &tm = TimeManager::getInstance();
-    tm.registerHalfSecondTick([this](bool is_first_half) {
-        onHalfSecond(is_first_half);
-    });
-    tm.registerMinuteTick([this](int h, int m) {
-        onMinuteChange(h, m);
-    });
+    tm.registerHalfSecondTick(
+        [this](bool is_first_half) { onHalfSecond(is_first_half); });
+    tm.registerMinuteTick([this](int h, int m) { onMinuteChange(h, m); });
 
     // 5. 启动 TimeManager（默认 CST-8, NTP 自动校准）
     tm.init("CST-8");
@@ -57,17 +54,60 @@ void Controller::init() {
     resolveNeon();
     resolveHV();
 
+    // 7. 夜间睡眠人体感应控制
+    WifiSensing::getInstance().setMotionTimeCallback([this](bool motion) {
+        xSemaphoreTake(mutex_, portMAX_DELAY);
+        resolveDisplay();
+        resolveNeon();
+        resolveHV();
+        xSemaphoreGive(mutex_);
+    });
+    evaluateWifiSensing();
+
     ESP_LOGI(TAG, "Controller initialized successfully");
 }
 
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 //  核心决策引擎
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+void Controller::onWifiConnectionChange(bool connected) {
+    xSemaphoreTake(mutex_, portMAX_DELAY);
+    wifi_connected_ = connected;
+    evaluateWifiSensing();
+    xSemaphoreGive(mutex_);
+}
+
+void Controller::evaluateWifiSensing(bool force_update) {
+    auto &ws = WifiSensing::getInstance();
+    bool should_run = settings_.sleep_enabled &&
+                      settings_.motion_sensor_enabled && wifi_connected_ &&
+                      isInSleepWindow(cur_hour_, cur_minute_);
+
+    if (should_run && !ws.isRunning()) {
+        ws.setSensitivity(static_cast<float>(settings_.motion_sensitivity) / 100.0f);
+        uint32_t ms = (settings_.motion_keep_h * 3600u +
+                       settings_.motion_keep_m * 60u + settings_.motion_keep_s) *
+                      1000u;
+        ws.setMotionTimeout(ms);
+        ws.start();
+        ESP_LOGI(TAG, "WiFi Sensing started");
+    } else if (!should_run && ws.isRunning()) {
+        ws.stop();
+        ESP_LOGI(TAG, "WiFi Sensing stopped");
+    } else if (should_run && ws.isRunning() && force_update) {
+        // 参数热更新
+        ws.setSensitivity(static_cast<float>(settings_.motion_sensitivity) / 100.0f);
+        uint32_t ms = (settings_.motion_keep_h * 3600u +
+                       settings_.motion_keep_m * 60u + settings_.motion_keep_s) *
+                      1000u;
+        ws.setMotionTimeout(ms);
+    }
+}
+
 void Controller::resolveDisplay() {
     // ── Priority 3: 防阴极中毒动画（最高优先级）──
     if (poison_active_) {
-        IN12_DRIVER::display_digits(poison_digit_, poison_digit_,
-                                    poison_digit_, poison_digit_);
+        IN12_DRIVER::display_digits(poison_digit_, poison_digit_, poison_digit_, poison_digit_);
         return;
     }
 
@@ -86,20 +126,26 @@ void Controller::resolveDisplay() {
 
     // ── Priority 1: 熄灯时段 ──
     if (settings_.sleep_enabled && isInSleepWindow(cur_hour_, cur_minute_)) {
-        IN12_DRIVER::display_off();
-        return;
+        if (!settings_.motion_sensor_enabled ||
+            !WifiSensing::getInstance().getMotionTimeState()) {
+            IN12_DRIVER::display_off();
+            return;
+        }
     }
 
     // ── Priority 0: 时钟模式（默认）──
-    IN12_DRIVER::display_digits(cur_hour_ / 10, cur_hour_ % 10,
-                                cur_minute_ / 10, cur_minute_ % 10);
+    IN12_DRIVER::display_digits(cur_hour_ / 10, cur_hour_ % 10, cur_minute_ / 10,
+                                cur_minute_ % 10);
 }
 
 void Controller::resolveNeon() {
     // ── 熄灯时段 ──
     if (settings_.sleep_enabled && isInSleepWindow(cur_hour_, cur_minute_)) {
-        IN12_DRIVER::neon_set(false);
-        return;
+        if (!settings_.motion_sensor_enabled ||
+            !WifiSensing::getInstance().getMotionTimeState()) {
+            IN12_DRIVER::neon_set(false);
+            return;
+        }
     }
 
     // 氖泡独立于显示模式，始终根据时钟秒来闪烁
@@ -119,7 +165,10 @@ void Controller::resolveHV() {
     bool hv_on = true;
 
     if (settings_.sleep_enabled && isInSleepWindow(cur_hour_, cur_minute_)) {
-        hv_on = false; // 睡眠时间段，关断高压
+        if (!settings_.motion_sensor_enabled ||
+            !WifiSensing::getInstance().getMotionTimeState()) {
+            hv_on = false; // 睡眠时间段，关断高压
+        }
     } else if (!settings_.tube_on && !settings_.neon_on) {
         hv_on = false; // 两个开关都关掉，关断高压
     }
@@ -177,6 +226,7 @@ void Controller::onMinuteChange(int hour, int minute) {
 
     resolveDisplay();
     resolveHV();
+    evaluateWifiSensing();
     xSemaphoreGive(mutex_);
 }
 
@@ -189,13 +239,13 @@ void Controller::startAntiPoison(int total_ticks) {
     poison_tick_count_ = 0;
     poison_total_ticks_ = total_ticks;
 
-    ESP_LOGI(TAG, "Anti-poison started: %d ticks (%d seconds)",
-             total_ticks, total_ticks / 10);
+    ESP_LOGI(TAG, "Anti-poison started: %d ticks (%d seconds)", total_ticks,
+             total_ticks / 10);
 
     // 启动 100ms 周期定时器
     esp_timer_start_periodic(poison_timer_, 100 * 1000); // 100ms = 100000μs
     resolveDisplay(); // 先立刻显示第一个数字 0
-    resolveHV();      // 再更新高压状态（确保数据锁存后再通电）
+    resolveHV(); // 再更新高压状态（确保数据锁存后再通电）
 }
 
 void Controller::stopAntiPoison() {
@@ -203,7 +253,7 @@ void Controller::stopAntiPoison() {
     poison_active_ = false;
     ESP_LOGI(TAG, "Anti-poison finished");
     resolveDisplay(); // 先恢复正常显示的数据
-    resolveHV();      // 再更新高压状态
+    resolveHV(); // 再更新高压状态
 }
 
 void Controller::poisonTimerCb(void *arg) {
@@ -230,15 +280,14 @@ void Controller::applySettings(const LightSettings &newSettings) {
     xSemaphoreTake(mutex_, portMAX_DELAY);
     settings_ = newSettings;
     saveToNVS();
+    evaluateWifiSensing(true);
     resolveDisplay();
     resolveNeon();
     resolveHV();
     xSemaphoreGive(mutex_);
 }
 
-const LightSettings &Controller::getSettings() const {
-    return settings_;
-}
+const LightSettings &Controller::getSettings() const { return settings_; }
 
 void Controller::forceTimeRefresh() {
     xSemaphoreTake(mutex_, portMAX_DELAY);
@@ -272,8 +321,7 @@ void Controller::loadFromNVS() {
         settings_ = tmp;
         ESP_LOGI(TAG, "Light settings loaded from NVS");
     } else {
-        ESP_LOGW(TAG, "No saved light settings or size mismatch (%s), using defaults",
-                 esp_err_to_name(err));
+        ESP_LOGW(TAG, "No saved light settings or size mismatch (%s), using defaults", esp_err_to_name(err));
     }
 }
 

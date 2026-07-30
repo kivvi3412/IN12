@@ -5,4 +5,5 @@ build/
 .vscode/
 .git/
 .cache/
-./kill_hydra_service.sh
+sdkconfig
+managed_components/

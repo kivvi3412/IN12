@@ -154,6 +154,12 @@ esp_err_t WebServer::light_data_get_handler(httpd_req_t *req) {
     snprintf(time_buf, sizeof(time_buf), "%02d:%02d", s.sleep_end_h, s.sleep_end_m);
     doc["sleep_end"] = time_buf;
 
+    doc["motion_sensor_enabled"] = s.motion_sensor_enabled;
+    doc["motion_keep_h"] = s.motion_keep_h;
+    doc["motion_keep_m"] = s.motion_keep_m;
+    doc["motion_keep_s"] = s.motion_keep_s;
+    doc["motion_sensitivity"] = s.motion_sensitivity;
+
     doc["fixed_poison_enabled"] = s.fixed_poison_enabled;
     doc["fixed_poison_hour"] = s.fixed_poison_hour;
     doc["fixed_poison_duration"] = s.fixed_poison_duration;
@@ -210,6 +216,12 @@ esp_err_t WebServer::light_data_post_handler(httpd_req_t *req) {
             s.sleep_end_m = m;
         }
     }
+
+    if (!doc["motion_sensor_enabled"].isNull()) s.motion_sensor_enabled = doc["motion_sensor_enabled"];
+    if (!doc["motion_keep_h"].isNull()) s.motion_keep_h = doc["motion_keep_h"];
+    if (!doc["motion_keep_m"].isNull()) s.motion_keep_m = doc["motion_keep_m"];
+    if (!doc["motion_keep_s"].isNull()) s.motion_keep_s = doc["motion_keep_s"];
+    if (!doc["motion_sensitivity"].isNull()) s.motion_sensitivity = doc["motion_sensitivity"];
 
     if (!doc["fixed_poison_enabled"].isNull()) s.fixed_poison_enabled = doc["fixed_poison_enabled"];
     if (!doc["fixed_poison_hour"].isNull()) s.fixed_poison_hour = doc["fixed_poison_hour"];

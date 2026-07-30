@@ -4,6 +4,8 @@
 
 #include "wifi_module.h"
 #include "nvs_module.h"
+#include "wifi_sensing_module.h"
+#include "controller.h"
 #include "esp_log.h"
 #include "esp_mac.h"
 #include "mdns.h"
@@ -41,6 +43,7 @@ void WifiModule::wifi_event_handler(void *arg, esp_event_base_t event_base, int3
 
         // 发送成功事件，唤醒所有在等待连网的任务
         xEventGroupSetBits(wifi_event_group, WIFI_CONNECTED_BIT);
+        Controller::getInstance().onWifiConnectionChange(true); // 通知 Controller WiFi 已连接
     } else if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_STA_DISCONNECTED) {
         auto *event = static_cast<wifi_event_sta_disconnected_t *>(event_data);
         raw_disconnect_reason = event->reason;
@@ -64,6 +67,7 @@ void WifiModule::wifi_event_handler(void *arg, esp_event_base_t event_base, int3
         }
 
         ESP_LOGW(TAG, "Wi-Fi 断开连接，原因代码: %d", event->reason);
+        Controller::getInstance().onWifiConnectionChange(false); // 通知 Controller WiFi 已断开
 
         if (current_state == WifiState::SWITCHING_AP) { // 手动切换 AP 时，不自动重连
             current_state = WifiState::DISCONNECTED;

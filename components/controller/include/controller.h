@@ -11,6 +11,7 @@
 #include "esp_timer.h"
 #include "in12_driver.h"
 #include "timezone_module.h"
+#include "wifi_sensing_module.h"
 
 /*
  *  设置氖泡是否闪烁（一秒一次）
@@ -72,6 +73,13 @@ struct LightSettings {
     uint8_t sleep_end_h   = 7;      // 结束熄灯（时）
     uint8_t sleep_end_m   = 0;      // 结束熄灯（分）
 
+    // ── 人体运动传感器（定时熄灯子功能）──
+    bool motion_sensor_enabled     = false;   // 运动传感器开关
+    uint8_t motion_keep_h          = 0;       // 保持时间 - 时
+    uint8_t motion_keep_m          = 5;       // 保持时间 - 分
+    uint8_t motion_keep_s          = 0;       // 保持时间 - 秒
+    uint8_t motion_sensitivity     = 50;      // 灵敏度 (10~100 → 0.1~1.0)
+
     // ── 固定时间防阴极中毒 (大半夜长时间刷) ──
     bool fixed_poison_enabled      = true;
     uint8_t fixed_poison_hour      = 4;    // 几点执行
@@ -98,6 +106,9 @@ public:
     Controller(const Controller&) = delete;
     Controller& operator=(const Controller&) = delete;
 
+    // WiFi 连接状态变更回调
+    void onWifiConnectionChange(bool connected);
+
     /// 系统启动时调用: 初始化硬件、加载NVS、注册TimeManager回调、启动时间服务
     void init();
 
@@ -118,6 +129,7 @@ private:
 
     LightSettings settings_;
     SemaphoreHandle_t mutex_ = nullptr;
+    bool wifi_connected_ = false;
 
     // ── 运行时状态（不持久化）──
     int cur_hour_    = 0;
@@ -131,6 +143,7 @@ private:
     esp_timer_handle_t poison_timer_ = nullptr;
 
     // ── 核心决策引擎 ──
+    void evaluateWifiSensing(bool force_update = false); // 统一评估是否启动 WiFi Sensing
     void resolveDisplay();                    // 辉光管决策: 此刻该显示什么?
     void resolveNeon();                       // 氖泡决策: 此刻该亮/灭/闪?
     void resolveHV();                          // 升压电路决策: 高压升压电路是否开启

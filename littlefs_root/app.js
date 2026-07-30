@@ -148,6 +148,13 @@ function applyLightSettingsToUI(d) {
   $('sleep-start').value = d.sleep_start || '23:00';
   $('sleep-end').value = d.sleep_end || '07:00';
   toggleSleepSettings(d.sleep_enabled);
+  $('motion-sensor-enabled').checked = d.motion_sensor_enabled;
+  $('motion-keep-h').value = d.motion_keep_h ?? 0;
+  $('motion-keep-m').value = d.motion_keep_m ?? 5;
+  $('motion-keep-s').value = d.motion_keep_s ?? 0;
+  $('motion-sensitivity').value = d.motion_sensitivity ?? 50;
+  $('motion-sensitivity-value').textContent = ((d.motion_sensitivity ?? 50) / 100).toFixed(2);
+  toggleMotionSensorSettings(d.motion_sensor_enabled);
   $('hourly-poison-enabled').checked = d.hourly_poison_enabled;
   $('fixed-poison-enabled').checked = d.fixed_poison_enabled;
   $('fixed-poison-hour').value = d.fixed_poison_hour ?? 3;
@@ -170,6 +177,11 @@ function collectLightSettings() {
     sleep_enabled: $('sleep-enabled').checked,
     sleep_start: $('sleep-start').value,
     sleep_end: $('sleep-end').value,
+    motion_sensor_enabled: $('motion-sensor-enabled').checked,
+    motion_keep_h: parseInt($('motion-keep-h').value) || 0,
+    motion_keep_m: parseInt($('motion-keep-m').value) || 0,
+    motion_keep_s: parseInt($('motion-keep-s').value) || 0,
+    motion_sensitivity: parseInt($('motion-sensitivity').value) || 50,
     hourly_poison_enabled: $('hourly-poison-enabled').checked,
     fixed_poison_enabled: $('fixed-poison-enabled').checked,
     fixed_poison_hour: parseInt($('fixed-poison-hour').value),
@@ -200,6 +212,7 @@ function bindLightSettingListeners() {
   const immediateIds = [
     'tube-on', 'neon-on', 'neon-blink', 'sleep-enabled',
     'hourly-poison-enabled', 'fixed-poison-enabled',
+    'motion-sensor-enabled',
   ];
   immediateIds.forEach(id => {
     $(id).addEventListener('change', onLightSettingChange);
@@ -209,8 +222,14 @@ function bindLightSettingListeners() {
     $(id).addEventListener('change', onLightSettingChange);
   });
 
-  ['fixed-poison-hour', 'fixed-poison-duration', 'd1', 'd2', 'd3', 'd4'].forEach(id => {
+  ['fixed-poison-hour', 'fixed-poison-duration', 'd1', 'd2', 'd3', 'd4',
+   'motion-keep-h', 'motion-keep-m', 'motion-keep-s'].forEach(id => {
     $(id).addEventListener('input', onLightSettingChange);
+  });
+
+  $('motion-sensitivity').addEventListener('input', () => {
+    $('motion-sensitivity-value').textContent = (parseInt($('motion-sensitivity').value) / 100).toFixed(2);
+    onLightSettingChange();
   });
 }
 
@@ -242,6 +261,15 @@ $('sleep-enabled').addEventListener('change', e => {
 
 function toggleSleepSettings(show) {
   $('sleep-settings').classList.toggle('hidden', !show);
+}
+
+// ── Motion Sensor Toggle ──
+$('motion-sensor-enabled').addEventListener('change', e => {
+  toggleMotionSensorSettings(e.target.checked);
+});
+
+function toggleMotionSensorSettings(show) {
+  $('motion-sensor-settings').classList.toggle('hidden', !show);
 }
 
 // ── Fixed Poison Toggle ──
