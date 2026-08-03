@@ -2,8 +2,8 @@
 // Created by HAIRONG ZHU on 2026/7/30.
 //
 
-#ifndef TEST_WIFI_SENSING_MODULE_H
-#define TEST_WIFI_SENSING_MODULE_H
+#ifndef WIFI_SENSING_MODULE_H
+#define WIFI_SENSING_MODULE_H
 
 #include "esp_timer.h"
 #include "esp_wifi_sensing.h"
@@ -63,4 +63,4 @@ private:
 };
 
 
-#endif //TEST_WIFI_SENSING_MODULE_H
+#endif //WIFI_SENSING_MODULE_H

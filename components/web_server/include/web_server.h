@@ -8,8 +8,6 @@
 #include "esp_http_server.h"
 #include <string>
 
-#define LITTLEFS_MOUNT_POINT "/littlefs_root"
-
 class WebServer {
 public:
     /// 初始化HTTP服务: 注册所有API路由 + 静态文件兜底

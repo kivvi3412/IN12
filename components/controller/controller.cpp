@@ -42,8 +42,7 @@ void Controller::init() {
 
     // 4. 注册 TimeManager 回调（先注册，再 init，确保回调不丢）
     auto &tm = TimeManager::getInstance();
-    tm.registerHalfSecondTick(
-        [this](bool is_first_half) { onHalfSecond(is_first_half); });
+    tm.registerHalfSecondTick([this](bool is_first_half) { onHalfSecond(is_first_half); });
     tm.registerMinuteTick([this](int h, int m) { onMinuteChange(h, m); });
 
     // 5. 启动 TimeManager（默认 CST-8, NTP 自动校准）
@@ -126,8 +125,7 @@ void Controller::resolveDisplay() {
 
     // ── Priority 1: 熄灯时段 ──
     if (settings_.sleep_enabled && isInSleepWindow(cur_hour_, cur_minute_)) {
-        if (!settings_.motion_sensor_enabled ||
-            !WifiSensing::getInstance().getMotionTimeState()) {
+        if (!settings_.motion_sensor_enabled || !WifiSensing::getInstance().getMotionTimeState()) {
             IN12_DRIVER::display_off();
             return;
         }
@@ -141,8 +139,7 @@ void Controller::resolveDisplay() {
 void Controller::resolveNeon() {
     // ── 熄灯时段 ──
     if (settings_.sleep_enabled && isInSleepWindow(cur_hour_, cur_minute_)) {
-        if (!settings_.motion_sensor_enabled ||
-            !WifiSensing::getInstance().getMotionTimeState()) {
+        if (!settings_.motion_sensor_enabled || !WifiSensing::getInstance().getMotionTimeState()) {
             IN12_DRIVER::neon_set(false);
             return;
         }
@@ -165,8 +162,7 @@ void Controller::resolveHV() {
     bool hv_on = true;
 
     if (settings_.sleep_enabled && isInSleepWindow(cur_hour_, cur_minute_)) {
-        if (!settings_.motion_sensor_enabled ||
-            !WifiSensing::getInstance().getMotionTimeState()) {
+        if (!settings_.motion_sensor_enabled || !WifiSensing::getInstance().getMotionTimeState()) {
             hv_on = false; // 睡眠时间段，关断高压
         }
     } else if (!settings_.tube_on && !settings_.neon_on) {
@@ -210,6 +206,7 @@ void Controller::onMinuteChange(int hour, int minute) {
 
     cur_hour_ = hour;
     cur_minute_ = minute;
+    const bool sleeping = isInSleepWindow(cur_hour_, cur_minute_) && settings_.sleep_enabled;
 
     // ── 防阴极中毒触发检查 (仅在整点、且动画未运行时) ──
     if (!poison_active_ && minute == 0) {
@@ -218,8 +215,8 @@ void Controller::onMinuteChange(int hour, int minute) {
             // 每轮 0→9 用 100ms×10 = 1秒，持续 N 秒 = N×10 ticks
             startAntiPoison(settings_.fixed_poison_duration * 10);
         }
-        // 整点模式（仅单次 0→9, 共 10 ticks = 1秒）
-        else if (settings_.hourly_poison_enabled) {
+        // 整点模式（仅单次 0→9, 共 10 ticks = 1秒） 睡觉不刷新
+        else if (settings_.hourly_poison_enabled && !sleeping) {
             startAntiPoison(10);
         }
     }

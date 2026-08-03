@@ -129,7 +129,7 @@ dependencies:
   idf:
     source:
       type: idf
-    version: 6.0.0
+    version: 6.0.2
   joltwallet/littlefs:
     component_hash: dcea25bcef2de023f089f5f01e8d8c46ad1b8ffef75861ad5ffb4098555839df
     dependencies:
@@ -146,6 +146,6 @@ direct_dependencies:
 - espressif/mdns
 - idf
 - joltwallet/littlefs
-manifest_hash: faf8088b560d85f613da5235a46de89bdd2cb0be0ca6a4eade186967864641be
+manifest_hash: 7909d9f11d45451263aea1ce727a4813849bd40a892a4a52399a49694fc64abd
 target: esp32c3
 version: 3.0.0

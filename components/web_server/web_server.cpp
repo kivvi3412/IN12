@@ -2,6 +2,7 @@
 #include "controller.h"
 #include "wifi_module.h"
 #include "timezone_module.h"
+#include "project_config.h"
 
 #include <string>
 #include <cstdio>

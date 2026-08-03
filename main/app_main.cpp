@@ -10,7 +10,7 @@ static auto TAG = "MAIN";
 
 extern "C" void app_main() {
     // 1. 基础存储
-    ESP_ERROR_CHECK(NVSModule::init_nvs());
+    NVSModule::init_nvs();
     littleFS::init();
 
     // 2. 网络层（启动 AP 热点 + STA 自动连接已保存的 WiFi）

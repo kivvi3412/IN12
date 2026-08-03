@@ -141,7 +141,7 @@ void WifiModule::init() {
 
     ESP_ERROR_CHECK(esp_wifi_start());
     init_mdns();
-    refresh_wifi_list();
+    // refresh_wifi_list();
 }
 
 void WifiModule::init_mdns() {
