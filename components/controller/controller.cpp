@@ -255,19 +255,21 @@ void Controller::stopAntiPoison() {
 
 void Controller::poisonTimerCb(void *arg) {
     auto *self = static_cast<Controller *>(arg);
-    xSemaphoreTake(self->mutex_, portMAX_DELAY);
 
-    self->poison_tick_count_++;
-    // 始终从 0 开始循环: 0,1,2,...,9, 0,1,2,...
-    self->poison_digit_ = self->poison_tick_count_ % 10;
+    // 拿不到锁不阻塞
+    if (xSemaphoreTake(self->mutex_, 0) == pdTRUE) {
+        self->poison_tick_count_++;
+        // 始终从 0 开始循环: 0,1,2,...,9, 0,1,2,...
+        self->poison_digit_ = self->poison_tick_count_ % 10;
 
-    if (self->poison_tick_count_ >= self->poison_total_ticks_) {
-        self->stopAntiPoison();
-    } else {
-        self->resolveDisplay();
+        if (self->poison_tick_count_ >= self->poison_total_ticks_) {
+            self->stopAntiPoison();
+        } else {
+            self->resolveDisplay();
+        }
+
+        xSemaphoreGive(self->mutex_);
     }
-
-    xSemaphoreGive(self->mutex_);
 }
 
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
