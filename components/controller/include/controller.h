@@ -5,6 +5,7 @@
 #ifndef IN12_CONTROLLER_H
 #define IN12_CONTROLLER_H
 
+#include <atomic>
 #include <cstdint>
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
@@ -125,11 +126,21 @@ public:
     static void factoryReset();
 
 private:
-    Controller() = default;
+    Controller();
+
+    struct SensingAction {
+        bool should_run = false;
+        bool force_update = false;
+        float sensitivity = 0.5f;
+        uint32_t timeout_ms = 5 * 60 * 1000u;
+    };
 
     LightSettings settings_;
     SemaphoreHandle_t mutex_ = nullptr;
+    SemaphoreHandle_t sensing_mutex_ = nullptr; // 独立锁：在释放 mutex_ 后串行化 WifiSensing 启停，防止 AB-BA 死锁
+    bool initialized_ = false;
     bool wifi_connected_ = false;
+    std::atomic<bool> motion_refresh_pending_{false}; // 回调拿不到 mutex_ 时的延迟刷新标记
 
     // ── 运行时状态（不持久化）──
     int cur_hour_    = 0;
@@ -143,7 +154,8 @@ private:
     esp_timer_handle_t poison_timer_ = nullptr;
 
     // ── 核心决策引擎 ──
-    void evaluateWifiSensing(bool force_update = false); // 统一评估是否启动 WiFi Sensing
+    SensingAction computeWifiSensingAction(bool force_update = false) const; // 持有 mutex_ 时计算目标状态
+    void applyWifiSensingAction(const SensingAction& action);                // 释放 mutex_ 后执行启停/调参
     void resolveDisplay();                    // 辉光管决策: 此刻该显示什么?
     void resolveNeon();                       // 氖泡决策: 此刻该亮/灭/闪?
     void resolveHV();                          // 升压电路决策: 高压升压电路是否开启

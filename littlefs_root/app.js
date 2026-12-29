@@ -170,6 +170,13 @@ function applyLightSettingsToUI(d) {
 }
 
 function collectLightSettings() {
+  const keepH = clamp(parseInt($('motion-keep-h').value) || 0, 0, 23);
+  const keepM = clamp(parseInt($('motion-keep-m').value) || 0, 0, 59);
+  let keepS = clamp(parseInt($('motion-keep-s').value) || 0, 0, 59);
+  if (keepH === 0 && keepM === 0 && keepS === 0) {
+    keepS = 1; // 兜底至少 1 秒，防止全 0 提交
+  }
+
   return {
     tube_on: $('tube-on').checked,
     neon_on: $('neon-on').checked,
@@ -178,10 +185,10 @@ function collectLightSettings() {
     sleep_start: $('sleep-start').value,
     sleep_end: $('sleep-end').value,
     motion_sensor_enabled: $('motion-sensor-enabled').checked,
-    motion_keep_h: parseInt($('motion-keep-h').value) || 0,
-    motion_keep_m: parseInt($('motion-keep-m').value) || 0,
-    motion_keep_s: parseInt($('motion-keep-s').value) || 0,
-    motion_sensitivity: parseInt($('motion-sensitivity').value) || 50,
+    motion_keep_h: keepH,
+    motion_keep_m: keepM,
+    motion_keep_s: keepS,
+    motion_sensitivity: clamp(parseInt($('motion-sensitivity').value) || 50, 10, 100),
     hourly_poison_enabled: $('hourly-poison-enabled').checked,
     fixed_poison_enabled: $('fixed-poison-enabled').checked,
     fixed_poison_hour: parseInt($('fixed-poison-hour').value),

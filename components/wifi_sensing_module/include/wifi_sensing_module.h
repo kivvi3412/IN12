@@ -49,7 +49,7 @@ private:
     std::function<void()> onMotionDetectedCallback;
 
     std::function<void(bool)> onMotionTimeCallback;
-    uint32_t m_timeout_ms = 0; // 用户设置的超时时间
+    uint32_t m_timeout_ms = 5 * 60 * 1000u; // 用户设置的超时时间
     esp_timer_handle_t m_timer_handle = nullptr; // 定时器句柄
     bool m_timer_motion_active = false; // 当前是否已经是“有人”状态
     static void timer_timeout_cb(void *arg);

@@ -4,9 +4,14 @@
 
 #include "wifi_sensing_module.h"
 
-#include <utility>
+#include <algorithm>
 #include <cstring>
+#include <utility>
+#include "esp_check.h"
 #include "esp_wifi.h"
+
+static const char *TAG = "WifiSensing";
+static constexpr uint32_t MIN_MOTION_TIMEOUT_MS = 1000u; // 兜底至少 1 秒，避免前端清空输入框时灯闪一下秒灭
 
 WifiSensing &WifiSensing::getInstance() {
     static WifiSensing instance;
@@ -26,32 +31,24 @@ void WifiSensing::setMotionTimeCallback(std::function<void(bool)> callback) {
         timer_args.callback = &WifiSensing::timer_timeout_cb;
         timer_args.arg = this;
         timer_args.name = "motion_timer";
-
-        ESP_ERROR_CHECK(esp_timer_create(&timer_args, &m_timer_handle));
+        ESP_ERROR_CHECK_WITHOUT_ABORT(esp_timer_create(&timer_args, &m_timer_handle));
     }
 }
 
 void WifiSensing::setMotionTimeout(uint32_t timeout_ms) {
-    m_timeout_ms = timeout_ms;
+    m_timeout_ms = std::max(timeout_ms, MIN_MOTION_TIMEOUT_MS);
 
     if (m_timer_motion_active) {
-        refreshMotionTimer(); // 如果有人，立刻刷新定时器，使用新得保持时间
+        refreshMotionTimer(); // 如果有人，立刻刷新定时器，使用新的保持时间
     }
 }
 
 void WifiSensing::refreshMotionTimer() {
-    if (m_timer_handle == nullptr) {
-        return;
-    }
+    if (m_timer_handle == nullptr) return;
 
-    const uint64_t timeout_us = m_timeout_ms * 1000ULL;
-
-    // 如果正在跑，就重置定时器；如果没在跑，就单次启动
-    if (esp_timer_is_active(m_timer_handle)) {
-        ESP_ERROR_CHECK(esp_timer_restart(m_timer_handle, timeout_us));
-    } else {
-        ESP_ERROR_CHECK(esp_timer_start_once(m_timer_handle, timeout_us));
-    }
+    const uint64_t timeout_us = static_cast<uint64_t>(std::max(m_timeout_ms, MIN_MOTION_TIMEOUT_MS)) * 1000ULL;
+    esp_timer_stop(m_timer_handle); // 忽略未运行时的 ESP_ERR_INVALID_STATE
+    ESP_ERROR_CHECK_WITHOUT_ABORT(esp_timer_start_once(m_timer_handle, timeout_us));
 }
 
 void WifiSensing::timer_timeout_cb(void *arg) {
@@ -67,47 +64,44 @@ void WifiSensing::timer_timeout_cb(void *arg) {
 }
 
 void WifiSensing::setSensitivity(float sensitivity) {
-    m_sensitivity = sensitivity;
+    m_sensitivity = std::clamp(sensitivity, 0.1f, 1.0f);
     if (s_hms != nullptr) {
         esp_wifi_sensing_fsm_channel_config_t ch_cfg;
-        esp_err_t err = esp_wifi_sensing_fsm_get_channel_config(s_hms, s_ap_bssid, &ch_cfg);
-        if (err == ESP_OK) {
-            ch_cfg.sensitivity = sensitivity;
-            ESP_ERROR_CHECK(esp_wifi_sensing_fsm_set_channel_config(s_hms, s_ap_bssid, &ch_cfg));
+        if (esp_wifi_sensing_fsm_get_channel_config(s_hms, s_ap_bssid, &ch_cfg) == ESP_OK) {
+            ch_cfg.sensitivity = m_sensitivity;
+            ESP_ERROR_CHECK_WITHOUT_ABORT(esp_wifi_sensing_fsm_set_channel_config(s_hms, s_ap_bssid, &ch_cfg));
         }
     }
 }
 
 void WifiSensing::start() {
-    if (s_hms != nullptr) {
-        return; // 如果已经启动了，就不再重复启动
-    }
+    if (s_hms != nullptr) return;
 
     wifi_ap_record_t ap_info = {};
-    ESP_ERROR_CHECK(esp_wifi_sta_get_ap_info(&ap_info));
+    ESP_RETURN_VOID_ON_ERROR(esp_wifi_sta_get_ap_info(&ap_info), TAG, "STA not connected, skip sensing start");
     memcpy(s_ap_bssid, ap_info.bssid, 6);
 
-    // 配置并启动雷达 (FSM)
+    esp_err_t ret = ESP_OK;
     esp_wifi_sensing_fsm_config_t cfg = DEFAULT_ESP_WIFI_SENSING_FSM_CONFIG();
     cfg.default_channel_config.sensitivity = m_sensitivity;
-    ESP_ERROR_CHECK(esp_wifi_sensing_fsm_create(&cfg, &s_hms));
-    ESP_ERROR_CHECK(esp_wifi_sensing_fsm_add_channel(s_hms, s_ap_bssid));
 
-    ESP_ERROR_CHECK(
-        esp_wifi_sensing_fsm_register_event_cb(
-            s_hms, ESP_WIFI_SENSING_FSM_EVENT_ACTIVE, on_motion_event,this
-        )
-    );
+    ESP_GOTO_ON_ERROR(esp_wifi_sensing_fsm_create(&cfg, &s_hms), fail, TAG, "fsm_create failed");
+    ESP_GOTO_ON_ERROR(esp_wifi_sensing_fsm_add_channel(s_hms, s_ap_bssid), fail, TAG, "add_channel failed");
+    ESP_GOTO_ON_ERROR(esp_wifi_sensing_fsm_register_event_cb(s_hms, ESP_WIFI_SENSING_FSM_EVENT_ACTIVE, on_motion_event, this), fail, TAG, "register_cb failed");
+    ESP_GOTO_ON_ERROR(esp_wifi_sensing_fsm_control(s_hms, ESP_WIFI_SENSING_FSM_CTRL_START, nullptr), fail, TAG, "fsm start failed");
+    ESP_GOTO_ON_ERROR(esp_wifi_sensing_fsm_ping_router_start(s_hms), fail, TAG, "ping_router_start failed");
+    return;
 
-    ESP_ERROR_CHECK(esp_wifi_sensing_fsm_control(s_hms, ESP_WIFI_SENSING_FSM_CTRL_START, nullptr));
-    ESP_ERROR_CHECK(esp_wifi_sensing_fsm_ping_router_start(s_hms));
+fail:
+    (void)ret;
+    stop();
 }
 
 void WifiSensing::stop() {
     if (s_hms) {
-        ESP_ERROR_CHECK(esp_wifi_sensing_fsm_control(s_hms, ESP_WIFI_SENSING_FSM_CTRL_STOP, nullptr));
-        ESP_ERROR_CHECK(esp_wifi_sensing_fsm_ping_router_stop(s_hms));
-        ESP_ERROR_CHECK(esp_wifi_sensing_fsm_delete(s_hms));
+        ESP_ERROR_CHECK_WITHOUT_ABORT(esp_wifi_sensing_fsm_ping_router_stop(s_hms));
+        ESP_ERROR_CHECK_WITHOUT_ABORT(esp_wifi_sensing_fsm_control(s_hms, ESP_WIFI_SENSING_FSM_CTRL_STOP, nullptr));
+        ESP_ERROR_CHECK_WITHOUT_ABORT(esp_wifi_sensing_fsm_delete(s_hms));
         s_hms = nullptr;
     }
 
@@ -120,6 +114,8 @@ void WifiSensing::stop() {
 void WifiSensing::on_motion_event(esp_wifi_sensing_fsm_handle_t handle, const uint8_t peer_mac[6],
                                   esp_wifi_sensing_fsm_event_t event, uint32_t data, void *usr_data) {
     auto *self = static_cast<WifiSensing *>(usr_data);
+    if (!self || self->s_hms == nullptr) return;
+
     if (event == ESP_WIFI_SENSING_FSM_EVENT_ACTIVE) {
         if (self->onMotionDetectedCallback) {
             self->onMotionDetectedCallback();

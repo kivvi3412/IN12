@@ -14,8 +14,14 @@
 static const char *TAG = "Controller";
 
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-//  单例
+//  单例与构造
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+Controller::Controller() {
+    // 在首次获取单例时即创建锁，避免 WifiModule::init() 抢先触发事件时 mutex_ 为 nullptr
+    mutex_ = xSemaphoreCreateMutex();
+    sensing_mutex_ = xSemaphoreCreateMutex();
+}
+
 Controller &Controller::getInstance() {
     static Controller instance;
     return instance;
@@ -25,12 +31,11 @@ Controller &Controller::getInstance() {
 //  初始化
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 void Controller::init() {
-    mutex_ = xSemaphoreCreateMutex();
-
     // 1. 硬件初始化
     IN12_DRIVER::init();
 
     // 2. 从 NVS 恢复用户设置
+    xSemaphoreTake(mutex_, portMAX_DELAY);
     loadFromNVS();
 
     // 3. 创建防阴极中毒定时器（暂不启动）
@@ -53,15 +58,25 @@ void Controller::init() {
     resolveNeon();
     resolveHV();
 
-    // 7. 夜间睡眠人体感应控制
+    // 7. 夜间睡眠人体感应控制（非阻塞拿锁，避免阻塞 esp_timer 或与 stop() 形成 AB-BA 死锁）
     WifiSensing::getInstance().setMotionTimeCallback([this](bool motion) {
-        xSemaphoreTake(mutex_, portMAX_DELAY);
-        resolveDisplay();
-        resolveNeon();
-        resolveHV();
-        xSemaphoreGive(mutex_);
+        if (xSemaphoreTake(mutex_, 0) == pdTRUE) {
+            motion_refresh_pending_ = false;
+            resolveDisplay();
+            resolveNeon();
+            resolveHV();
+            xSemaphoreGive(mutex_);
+        } else {
+            // 若瞬间撞锁，交由 onHalfSecond 在 <=500ms 内兜底刷新，绝不阻塞定时器任务
+            motion_refresh_pending_ = true;
+        }
     });
-    evaluateWifiSensing();
+
+    initialized_ = true;
+    SensingAction action = computeWifiSensingAction();
+    xSemaphoreGive(mutex_);
+
+    applyWifiSensingAction(action);
 
     ESP_LOGI(TAG, "Controller initialized successfully");
 }
@@ -72,35 +87,49 @@ void Controller::init() {
 void Controller::onWifiConnectionChange(bool connected) {
     xSemaphoreTake(mutex_, portMAX_DELAY);
     wifi_connected_ = connected;
-    evaluateWifiSensing();
+    bool ready = initialized_;
+    SensingAction action = ready ? computeWifiSensingAction() : SensingAction{};
     xSemaphoreGive(mutex_);
+
+    if (ready) {
+        applyWifiSensingAction(action);
+    }
 }
 
-void Controller::evaluateWifiSensing(bool force_update) {
-    auto &ws = WifiSensing::getInstance();
-    bool should_run = settings_.sleep_enabled &&
-                      settings_.motion_sensor_enabled && wifi_connected_ &&
-                      isInSleepWindow(cur_hour_, cur_minute_);
+Controller::SensingAction Controller::computeWifiSensingAction(bool force_update) const {
+    SensingAction action{};
+    action.should_run = settings_.sleep_enabled &&
+                        settings_.motion_sensor_enabled && wifi_connected_ &&
+                        isInSleepWindow(cur_hour_, cur_minute_);
+    action.force_update = force_update;
+    action.sensitivity = static_cast<float>(settings_.motion_sensitivity) / 100.0f;
+    uint32_t ms = (settings_.motion_keep_h * 3600u +
+                   settings_.motion_keep_m * 60u + settings_.motion_keep_s) *
+                  1000u;
+    action.timeout_ms = (ms > 0u) ? ms : 1000u;
+    return action;
+}
 
-    if (should_run && !ws.isRunning()) {
-        ws.setSensitivity(static_cast<float>(settings_.motion_sensitivity) / 100.0f);
-        uint32_t ms = (settings_.motion_keep_h * 3600u +
-                       settings_.motion_keep_m * 60u + settings_.motion_keep_s) *
-                      1000u;
-        ws.setMotionTimeout(ms);
+void Controller::applyWifiSensingAction(const SensingAction &action) {
+    xSemaphoreTake(sensing_mutex_, portMAX_DELAY);
+    auto &ws = WifiSensing::getInstance();
+
+    if (action.should_run && !ws.isRunning()) {
+        ws.setSensitivity(action.sensitivity);
+        ws.setMotionTimeout(action.timeout_ms);
         ws.start();
-        ESP_LOGI(TAG, "WiFi Sensing started");
-    } else if (!should_run && ws.isRunning()) {
+        if (ws.isRunning()) {
+            ESP_LOGI(TAG, "WiFi Sensing started");
+        }
+    } else if (!action.should_run && ws.isRunning()) {
         ws.stop();
         ESP_LOGI(TAG, "WiFi Sensing stopped");
-    } else if (should_run && ws.isRunning() && force_update) {
+    } else if (action.should_run && ws.isRunning() && action.force_update) {
         // 参数热更新
-        ws.setSensitivity(static_cast<float>(settings_.motion_sensitivity) / 100.0f);
-        uint32_t ms = (settings_.motion_keep_h * 3600u +
-                       settings_.motion_keep_m * 60u + settings_.motion_keep_s) *
-                      1000u;
-        ws.setMotionTimeout(ms);
+        ws.setSensitivity(action.sensitivity);
+        ws.setMotionTimeout(action.timeout_ms);
     }
+    xSemaphoreGive(sensing_mutex_);
 }
 
 void Controller::resolveDisplay() {
@@ -165,8 +194,9 @@ void Controller::resolveHV() {
         if (!settings_.motion_sensor_enabled || !WifiSensing::getInstance().getMotionTimeState()) {
             hv_on = false; // 睡眠时间段，关断高压
         }
-    } else if (!settings_.tube_on && !settings_.neon_on) {
-        hv_on = false; // 两个开关都关掉，关断高压
+    }
+    if (!settings_.tube_on && !settings_.neon_on) {
+        hv_on = false; // 两个开关都关掉，无论是否检测到运动都关断高压
     }
 
     // 临时防阴极中毒动画时，强制开启高压
@@ -197,6 +227,10 @@ bool Controller::isInSleepWindow(int h, int m) const {
 void Controller::onHalfSecond(bool is_first_half) {
     xSemaphoreTake(mutex_, portMAX_DELAY);
     neon_phase_ = is_first_half;
+    if (motion_refresh_pending_.exchange(false)) {
+        resolveDisplay();
+        resolveHV();
+    }
     resolveNeon();
     xSemaphoreGive(mutex_);
 }
@@ -223,8 +257,10 @@ void Controller::onMinuteChange(int hour, int minute) {
 
     resolveDisplay();
     resolveHV();
-    evaluateWifiSensing();
+    SensingAction action = computeWifiSensingAction();
     xSemaphoreGive(mutex_);
+
+    applyWifiSensingAction(action);
 }
 
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -279,11 +315,13 @@ void Controller::applySettings(const LightSettings &newSettings) {
     xSemaphoreTake(mutex_, portMAX_DELAY);
     settings_ = newSettings;
     saveToNVS();
-    evaluateWifiSensing(true);
+    SensingAction action = computeWifiSensingAction(true);
     resolveDisplay();
     resolveNeon();
     resolveHV();
     xSemaphoreGive(mutex_);
+
+    applyWifiSensingAction(action);
 }
 
 const LightSettings &Controller::getSettings() const { return settings_; }
@@ -300,8 +338,12 @@ void Controller::forceTimeRefresh() {
     cur_minute_ = timeinfo.tm_min;
 
     resolveDisplay();
+    resolveNeon();
     resolveHV();
+    SensingAction action = computeWifiSensingAction();
     xSemaphoreGive(mutex_);
+
+    applyWifiSensingAction(action);
 }
 
 void Controller::factoryReset() {
